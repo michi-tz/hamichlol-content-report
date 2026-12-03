@@ -17,13 +17,14 @@ const CAPTCHA_HTML = {
 	hcaptcha: '<div class="captcha"><div id="h-captcha" class="h-captcha" data-sitekey="SITEKEY-1"></div>' +
 		'<div class="h-captcha-noscript-container"><div class="cdx-message cdx-message--error">נדרש JavaScript</div></div></div>',
 };
-const contactForm = ( captcha, error ) => `<html><body><div id="mw-content-text">
+// formTitle: דף הטופס (Special:Contact או Special:Contact/<סוג>), כמו ב-ContactPage — בכתובת השליחה ובשדה title
+const contactForm = ( captcha, error, formTitle = 'Special:Contact' ) => `<html><body><div id="mw-content-text">
 ${ error ? `<div class="cdx-message cdx-message--error">${ error }</div>` : '' }
-<form method="post" action="/w/index.php?title=Special:Contact">
+<form method="post" action="/w/index.php?title=${ formTitle }">
 <input name="wpFromName" value="Tester"><input name="wpFromAddress" type="email" value="tester@example.org"><input name="wpSubject" value="פנייה מהאתר">
 <textarea name="wpText"></textarea><input type="checkbox" name="wpCCme" value="1" checked>
 ${ CAPTCHA_HTML[ captcha ] }
-<input type="hidden" name="wpEditToken" value="+\\"><input type="hidden" name="title" value="Special:Contact"><input type="hidden" name="wpFormIdentifier" value="contactpage"><button type="submit" name="x">שליחה</button></form></div></body></html>`;
+<input type="hidden" name="wpEditToken" value="+\\"><input type="hidden" name="title" value="${ formTitle }"><input type="hidden" name="wpFormIdentifier" value="contactpage"><button type="submit" name="x">שליחה</button></form></div></body></html>`;
 const CONTACT_OK = '<html><body><h1 id="firstHeading">הדואר נשלח</h1><div id="mw-content-text"><p>ההודעה נשלחה.</p><p id="mw-returnto">חזרה לעמוד הראשי</p></div></body></html>';
 const CONTACT_ERROR_PAGE = '<html><body><div id="mw-content-text"><p>שליחת דוא"ל מושבתת באתר זה.</p></div></body></html>';
 
@@ -76,7 +77,7 @@ async function openPage( opts ) {
 	const ctx = await browser.newContext( { viewport: { width: 1000, height: 900 }, deviceScaleFactor: 2 } );
 	ctx.setDefaultTimeout( 5000 );
 	const p = await ctx.newPage();
-	const env = { p, ctx, errors: [], posts: [], contactGets: 0, contact: opts.contact || 'none', challenge: opts.challenge || null, cleared: !!opts.cleared, frameLoads: 0, blockedGets: 0, frameQuery: '', postResponses: opts.postResponses || [] };
+	const env = { p, ctx, errors: [], posts: [], contactGets: 0, contact: opts.contact || 'none', challenge: opts.challenge || null, cleared: !!opts.cleared, frameLoads: 0, blockedGets: 0, frameQuery: '', framePaths: [], contactPaths: [], postResponses: opts.postResponses || [] };
 	p.on( 'pageerror', ( e ) => env.errors.push( e.message ) );
 	// הודעות "Failed to load resource: 403" של הדפדפן על טופס יצירת הקשר הן צפויות (אימות Cloudflare או דף שגיאה),
 	// ולכן לא נחשבות לשגיאה. כל הודעה אחרת, וכל 403 על כתובת אחרת, כן נחשבות.
@@ -93,11 +94,13 @@ async function openPage( opts ) {
 		if ( pn.startsWith( '/src/' ) ) return route.fulfill( { path: path.join( SRC, pn.slice( 5 ) ) } );
 		if ( pn === '/mwstub.js' ) return route.fulfill( { path: path.join( __dirname, 'mwstub.js' ) } );
 		if ( pn.startsWith( '/w/upload/' ) ) return route.fulfill( { contentType: 'image/svg+xml', body: svg( pn.includes( 'family' ) ? '#7a9' : pn.includes( 'Map' ) ? '#c96' : '#69c' ) } );
-		if ( pn === '/wiki/Special:Contact' && env.challenge ) {
+		const isContact = /^\/wiki\/Special:Contact(\/[^/]+)?$/.test( pn );
+		if ( isContact && env.challenge ) {
 			// דף הביניים של Cloudflare: טעינה במסגרת "עוברת" את האימות (אם clearable), בקשת רקע נחסמת עד אז
 			if ( req.isNavigationRequest() ) {
 				env.frameLoads++;
 				env.frameQuery = u.search;
+				env.framePaths.push( pn );
 				if ( req.frame() !== p.mainFrame() && env.challenge === 'clearable' ) env.cleared = true;
 				return route.fulfill( { status: env.cleared && req.frame() === p.mainFrame() ? 200 : 403, contentType: 'text/html', body: '<html><head><title>Just a moment...</title></head><body>בודק את הדפדפן…</body></html>' } );
 			}
@@ -106,10 +109,11 @@ async function openPage( opts ) {
 				return route.fulfill( { status: 403, contentType: 'text/html', headers: { 'cf-mitigated': 'challenge' }, body: '<html><head><title>Just a moment...</title></head><body></body></html>' } );
 			}
 		}
-		if ( pn === '/wiki/Special:Contact' ) {
+		if ( isContact ) {
 			env.contactGets++;
+			env.contactPaths.push( pn );
 			// דף שגיאה של מדיה-ויקי מוחזר עם 403, כמו בחסימה: אסור שיזוהה כאימות של Cloudflare
-			return route.fulfill( env.contact === 'errorpage' ? { status: 403, contentType: 'text/html', body: CONTACT_ERROR_PAGE } : { contentType: 'text/html', body: contactForm( env.contact ) } );
+			return route.fulfill( env.contact === 'errorpage' ? { status: 403, contentType: 'text/html', body: CONTACT_ERROR_PAGE } : { contentType: 'text/html', body: contactForm( env.contact, '', pn.slice( '/wiki/'.length ) ) } );
 		}
 		if ( pn === '/w/index.php' && req.method() === 'POST' ) {
 			env.posts.push( new URLSearchParams( req.postData() ) );
@@ -119,7 +123,7 @@ async function openPage( opts ) {
 				env.cleared = false;
 				return route.fulfill( { status: 403, contentType: 'text/html', headers: { 'cf-mitigated': 'challenge' }, body: '<html><head><title>Just a moment...</title></head><body></body></html>' } );
 			}
-			return route.fulfill( { contentType: 'text/html', body: r === 'ok' ? CONTACT_OK : contactForm( env.contact, r ) } );
+			return route.fulfill( { contentType: 'text/html', body: r === 'ok' ? CONTACT_OK : contactForm( env.contact, r, new URLSearchParams( req.postData() ).get( 'title' ) ) } );
 		}
 		if ( pn.startsWith( '/wiki/' ) ) return route.fulfill( { contentType: 'text/html', body: '<html><body>דף</body></html>' } );
 		return route.fulfill( { status: 404, body: '' } );
@@ -410,6 +414,8 @@ const EXTRA = { bot: true, watchlist: 'watch' };
 		check( post.get( 'wpFromName' ) === '', 'שם ריק', post.get( 'wpFromName' ) );
 		check( post.get( 'wpFromAddress' ) === 'me@example.com' && post.get( 'wpCCme' ) === '1', 'דוא"ל + עותק' );
 		check( post.get( 'wpEditToken' ) === '+\\' && post.get( 'wpFormIdentifier' ) === 'contactpage', 'שדות נסתרים נשלחו' );
+		check( post.get( 'title' ) === 'Special:Contact/mistake', 'נשלח לטופס הייעודי לטעויות', post.get( 'title' ) );
+		check( env.contactPaths.length === 1 && env.contactPaths[ 0 ] === '/wiki/Special:Contact/mistake', 'הטופס נטען מ-Special:Contact/mistake', env.contactPaths );
 		check( post.get( 'wpSubject' ) === 'דיווח אנונימי — טעות: אלברט איינשטיין', 'נושא', post.get( 'wpSubject' ) );
 		const body = post.get( 'wpText' );
 		check( body.includes( 'דף: אלברט איינשטיין' ) && body.includes( `קישור: ${ ORIGIN }/wiki/%D7%90%D7%9C%D7%91%D7%A8%D7%98_%D7%90%D7%99%D7%99%D7%A0%D7%A9%D7%98%D7%99%D7%99%D7%9F` ), 'גוף: שם הדף וקישור', body );
@@ -499,7 +505,8 @@ const EXTRA = { bot: true, watchlist: 'watch' };
 		check( !!opened && opened.target === '_blank', 'נפתחה לשונית חדשה', opened );
 		const tabUrl = new URL( opened ? opened.url : '/', ORIGIN );
 		const q = tabUrl.searchParams;
-		check( decodeURIComponent( tabUrl.pathname ) === '/wiki/Special:Contact', 'הלשונית נפתחה בדף יצירת הקשר', tabUrl.href );
+		check( decodeURIComponent( tabUrl.pathname ) === '/wiki/Special:Contact/mistake', 'הלשונית נפתחה בטופס הייעודי לטעויות', tabUrl.href );
+		check( env.framePaths.length && env.framePaths.every( ( x ) => x === '/wiki/Special:Contact/mistake' ), 'האימות במסגרת נטען מהטופס הייעודי', env.framePaths );
 		check( q.get( 'wpSubject' ) === 'דיווח אנונימי — טעות: אלברט איינשטיין', 'נושא ממולא', q.get( 'wpSubject' ) );
 		check( ( q.get( 'wpText' ) || '' ).includes( 'פרטי הדיווח:\nשנת הלידה שגויה, צריך 1879' ), 'תוכן ממולא', q.get( 'wpText' ) );
 		check( q.get( 'wpFromAddress' ) === 'me@example.com', 'דוא"ל ממולא' );
@@ -559,6 +566,42 @@ const EXTRA = { bot: true, watchlist: 'watch' };
 		check( env.blockedGets === before, 'אין עוד בדיקות אחרי הסגירה', [ before, env.blockedGets ] );
 		await H.open( p );
 		check( !await p.$( 'iframe.hm-report-challenge' ), 'אין מסגרת בפתיחה מחדש' );
+	} );
+
+	await test( '(n) סוג שאינו טעות: הדיווח האנונימי נשלח לטופס ברירת המחדל', { contact: 'none' }, async ( p, check, env ) => {
+		await H.open( p );
+		await H.type( p, 'תוכן בלתי הולם' );
+		await H.text( p, 'יש בפסקה השנייה תוכן לא ראוי' );
+		await H.anon( p );
+		check( await H.submitEnabled( p ) || ( await sleep( 300 ), await H.submitEnabled( p ) ), 'פעיל אחרי טעינת הטופס' );
+		await H.submit( p );
+		await H.done( p );
+		check( env.contactPaths.length === 1 && env.contactPaths[ 0 ] === '/wiki/Special:Contact', 'נטען טופס ברירת המחדל', env.contactPaths );
+		check( env.posts.length === 1 && env.posts[ 0 ].get( 'title' ) === 'Special:Contact', 'נשלח לטופס ברירת המחדל', env.posts.map( ( x ) => x.get( 'title' ) ) );
+	} );
+
+	await test( '(n2) סימון "אנונימי" לפני בחירת הסוג: מעבר לטעות ובחזרה טוען את הטופס המתאים', { contact: 'none' }, async ( p, check, env ) => {
+		await H.open( p );
+		await H.text( p, 'שנת הלידה שגויה, צריך 1879' );
+		await H.anon( p );
+		for ( let i = 0; i < 50 && env.contactGets < 1; i++ ) await sleep( 50 );
+		check( env.contactPaths[ 0 ] === '/wiki/Special:Contact', 'בלי סוג נטען טופס ברירת המחדל', env.contactPaths );
+		await H.type( p, 'טעות' );
+		for ( let i = 0; i < 50 && env.contactGets < 2; i++ ) await sleep( 50 );
+		check( env.contactPaths[ 1 ] === '/wiki/Special:Contact/mistake', 'בחירת "טעות" טוענת את הטופס הייעודי', env.contactPaths );
+		await H.type( p, 'תוכן בלתי הולם' );
+		for ( let i = 0; i < 50 && env.contactGets < 3; i++ ) await sleep( 50 );
+		check( env.contactPaths[ 2 ] === '/wiki/Special:Contact', 'מעבר לסוג אחר חוזר לטופס ברירת המחדל', env.contactPaths );
+		await H.type( p, 'תמונה בעייתית' );
+		await sleep( 300 );
+		check( env.contactGets === 3, 'אין טעינה מחדש בין סוגים שחולקים טופס', env.contactPaths );
+		await H.type( p, 'טעות' );
+		for ( let i = 0; i < 50 && env.contactGets < 4; i++ ) await sleep( 50 );
+		check( await H.submitEnabled( p ) || ( await sleep( 300 ), await H.submitEnabled( p ) ), 'פעיל אחרי טעינת הטופס' );
+		await H.submit( p );
+		await H.done( p );
+		check( env.posts.length === 1 && env.posts[ 0 ].get( 'title' ) === 'Special:Contact/mistake', 'הדיווח על טעות נשלח לטופס הייעודי', env.posts.map( ( x ) => x.get( 'title' ) ) );
+		check( env.posts[ 0 ].get( 'wpSubject' ) === 'דיווח אנונימי — טעות: אלברט איינשטיין', 'נושא', env.posts[ 0 ].get( 'wpSubject' ) );
 	} );
 
 	await test( '(k) משתמש לא רשום: "אנונימי" לא מסומן ויש אזהרת IP', { config: { wgUserName: null } }, async ( p, check ) => {
