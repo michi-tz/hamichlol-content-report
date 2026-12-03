@@ -117,7 +117,7 @@ async function summary() {
 	const https = ( url ) => url.replace( /^(https?:)?\/\//, 'https://' );
 	const map = ( await api( { action: 'query', meta: 'siteinfo', siprop: 'interwikimap' } ) ).query.interwikimap;
 	const github = map.find( ( iw ) => https( iw.url ) === `${ https( base ) }/$1` );
-	return text + ( github ? ` ([[:${ github.prefix }:${ target }|${ short }]])` : ` (${ short }, ${ base }/${ target })` );
+	return text + ( github ? ` ([[:${ github.prefix }:${ target }|${ short }]])` : ` ([${ short }, ${ base }/${ target }])` );
 }
 
 async function main() {
