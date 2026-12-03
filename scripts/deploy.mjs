@@ -6,7 +6,9 @@
 //   HAMICHLOL_BOT_PASSWORD   סיסמת הבוט (מיוחד:סיסמאות_בוטים)
 //   HAMICHLOL_USER_AGENT     ה-User-Agent שפוטר את הבקשות מבדיקת Cloudflare
 //   HAMICHLOL_API            (רשות) כתובת ה-API; ברירת מחדל: האתר עצמו
-//   DEPLOY_SUMMARY           (רשות) תקציר העריכה
+//   DEPLOY_SUBJECT           (רשות) נושא ה-commit, לתקציר העריכה
+//   GITHUB_SHA, GITHUB_REPOSITORY, GITHUB_SERVER_URL
+//                            (ב-GitHub Actions) ה-commit שמקושר בתקציר
 //   DRY_RUN=1                (רשות) רק התחברות והשוואה, בלי לשמור
 //
 // בלי תלויות: Node 20 ומעלה (fetch ו-getSetCookie).
@@ -27,7 +29,8 @@ const API = process.env.HAMICHLOL_API || 'https://www.hamichlol.org.il/w/api.php
 const USER = required( 'HAMICHLOL_BOT_USER' );
 const PASSWORD = required( 'HAMICHLOL_BOT_PASSWORD' );
 const USER_AGENT = required( 'HAMICHLOL_USER_AGENT' );
-const SUMMARY = process.env.DEPLOY_SUMMARY || 'עדכון הגאדג\'ט מ-GitHub';
+const SUBJECT = ( process.env.DEPLOY_SUBJECT || '' ).slice( 0, 200 );
+const { GITHUB_SHA, GITHUB_REPOSITORY, GITHUB_SERVER_URL = 'https://github.com' } = process.env;
 const DRY_RUN = process.env.DRY_RUN === '1';
 
 function required( name ) {
@@ -100,8 +103,27 @@ async function currentText( title ) {
 	return page.missing ? null : page.revisions[ 0 ].slots.main.content;
 }
 
+// תקציר העריכה. MediaWiki לא הופך כתובת חיצונית בתקציר לקישור (גם לא בסוגריים
+// מרובעים), ולכן אם יש באתר קידומת בינוויקי ל-GitHub, ה-commit מקושר דרכה;
+// אחרת הכתובת נכתבת כטקסט
+async function summary() {
+	const text = 'עדכון מ-GitHub' + ( SUBJECT ? `: ${ SUBJECT }` : '' );
+	if ( !GITHUB_SHA || !GITHUB_REPOSITORY ) {
+		return text;
+	}
+	const short = GITHUB_SHA.slice( 0, 7 );
+	const target = `${ GITHUB_REPOSITORY }/commit/${ GITHUB_SHA }`;
+	const base = GITHUB_SERVER_URL.replace( /\/+$/, '' );
+	const https = ( url ) => url.replace( /^(https?:)?\/\//, 'https://' );
+	const map = ( await api( { action: 'query', meta: 'siteinfo', siprop: 'interwikimap' } ) ).query.interwikimap;
+	const github = map.find( ( iw ) => https( iw.url ) === `${ https( base ) }/$1` );
+	return text + ( github ? ` ([[:${ github.prefix }:${ target }|${ short }]])` : ` ([${ short }, ${ base }/${ target }])` );
+}
+
 async function main() {
 	await login();
+	const SUMMARY = await summary();
+	console.log( `תקציר: ${ SUMMARY }` );
 	// קודם בודקים את כל הדפים, כדי שדף חסר לא ישאיר פרסום חלקי
 	const changes = [];
 	for ( const [ file, title ] of FILES ) {
