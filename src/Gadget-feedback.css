@@ -1,10 +1,5 @@
 /* דיווח על בעיות תוכן (MediaWiki:Gadget-feedback.css) */
 
-/* הסתרת השדה הראשון בחלון mw.Feedback (נשמר מהגרסה הקודמת) */
-.mw-feedbackDialog-feedback-form .oo-ui-fieldLayout-align-left:first-of-type {
-	display: none;
-}
-
 /* ---------- הכפתור הצף (Vector-2022 ו-Minerva) ---------- */
 
 #buttonFeedback .oo-ui-buttonElement-button {

@@ -192,6 +192,18 @@ const EXTRA = { bot: true, watchlist: 'watch' };
 /* ---------- הבדיקות ---------- */
 
 ( async () => {
+	// הקובץ נשמר בדף מדיה-ויקי: מחוץ לבלוק nowiki הראשי, ארבע טילדות הופכות לחתימה ושוברות את הקוד
+	{
+		const src = require( 'fs' ).readFileSync( path.join( SRC, 'Gadget-feedback.js' ), 'utf8' ).trimEnd();
+		const failures = [];
+		const CLOSE = '</' + 'nowiki>';
+		if ( !src.includes( '//<nowiki>' ) || src.indexOf( CLOSE ) !== src.length - CLOSE.length ) failures.push( 'תגית סגירה של nowiki לפני סוף הקובץ' );
+		if ( src.includes( '~'.repeat( 3 ) ) ) failures.push( 'טילדות רצופות בקוד (יומרו לחתימה בשמירה)' );
+		results.push( { name: '(o) הקוד בטוח לשמירה בדף מדיה-ויקי', failures } );
+		console.log( `${ failures.length ? 'FAIL' : 'PASS' }  (o) הקוד בטוח לשמירה בדף מדיה-ויקי` );
+		failures.forEach( ( f ) => console.log( `      ✗ ${ f }` ) );
+	}
+
 	browser = await chromium.launch();
 
 	await test( '(a) מקלדת: פוקוס על הכפתור ו-Enter פותחים את החלון', {}, async ( p, check ) => {
