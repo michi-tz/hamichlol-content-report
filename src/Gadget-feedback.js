@@ -13,7 +13,8 @@
 		reportTypes: [
 			{ id: 'inappropriate', label: 'תוכן בלתי הולם', page: 'המכלול:דיווח על תוכן בלתי הולם', prefix: '{{משוב}}' },
 			{ id: 'image', label: 'תמונה בעייתית', page: 'המכלול:בדיקת תמונות', prefix: '', images: true },
-			{ id: 'mistake', label: 'טעות', page: 'המכלול:דיווח על טעויות', prefix: '' },
+			// contactForm: טופס יצירת קשר ייעודי לדיווח אנונימי מסוג זה (Special:Contact/mistake). בלי השדה — contact.formType
+			{ id: 'mistake', label: 'טעות', page: 'המכלול:דיווח על טעויות', prefix: '', contactForm: 'mistake' },
 		],
 		imageReasons: [
 			'תמונה לא צנועה או בלתי הולמת',
@@ -26,7 +27,7 @@
 		minImageSize: 30,
 		contact: {
 			specialPage: 'Special:Contact',
-			formType: '', // סוג הטופס ב-$wgContactConfig ('' = טופס ברירת המחדל)
+			formType: '', // סוג הטופס ב-$wgContactConfig לסוגי דיווח בלי contactForm ('' = טופס ברירת המחדל)
 			fields: { subject: 'wpSubject', text: 'wpText', name: 'wpFromName', email: 'wpFromAddress', ccMe: 'wpCCme' },
 			infoPage: 'המכלול:יצירת קשר',
 			// אימות האבטחה של Cloudflare לפני הטופס: כל כמה זמן לבדוק אם עבר, ועד מתי לחכות (מילישניות)
@@ -122,16 +123,20 @@
 
 	/* ---------- טופס יצירת הקשר: להרחבה אין API, ולכן הטופס נטען ונשלח כמו בדפדפן ---------- */
 
-	const contactTitle = () => CONFIG.contact.specialPage + ( CONFIG.contact.formType ? `/${ CONFIG.contact.formType }` : '' );
+	/** דף טופס יצירת הקשר לסוג הדיווח: הטופס הייעודי של הסוג (contactForm), ואם אין — contact.formType */
+	const contactTitle = ( type ) => {
+		const form = type && type.contactForm !== undefined ? type.contactForm : CONFIG.contact.formType;
+		return CONFIG.contact.specialPage + ( form ? `/${ form }` : '' );
+	};
 
 	/** טופס יצירת הקשר ממולא מראש בפרטי הדיווח (HTMLForm קורא ערכים התחלתיים מהכתובת) */
-	const prefilledContactUrl = ( mail, email ) => {
+	const prefilledContactUrl = ( title, mail, email ) => {
 		const f = CONFIG.contact.fields;
 		const query = { [ f.subject ]: mail.subject, [ f.text ]: mail.text };
 		if ( email ) {
 			query[ f.email ] = email;
 		}
-		return mw.util.getUrl( contactTitle(), query );
+		return mw.util.getUrl( title, query );
 	};
 
 	/**
@@ -171,8 +176,8 @@
 		return params;
 	};
 
-	const fetchContactForm = async () => {
-		const res = await fetch( mw.util.getUrl( contactTitle() ), { credentials: 'same-origin' } );
+	const fetchContactForm = async ( title ) => {
+		const res = await fetch( mw.util.getUrl( title ), { credentials: 'same-origin' } );
 		const doc = parseHtml( await res.text() );
 		const form = findContactForm( doc );
 		if ( !form && isChallenge( res, doc ) ) {
@@ -381,7 +386,7 @@
 			this.donePanel = new OO.ui.PanelLayout( { padded: true, expanded: false, classes: [ 'hm-report-done' ] } );
 			this.$body.append( this.formPanel.$element, this.donePanel.$element );
 
-			this.typeSelect.on( 'select', update );
+			this.typeSelect.on( 'select', () => this.onTypeChange() );
 			this.imagesInput.on( 'select', update );
 			this.textInput.on( 'change', update );
 			this.emailInput.on( 'change', update );
@@ -396,7 +401,7 @@
 			return ReportDialog.super.prototype.getSetupProcess.call( this, data ).next( function () {
 				const isFilePage = getPageTitle().getNamespaceId() === 6;
 				this.contact = { status: 'idle' };
-				this.contactRequest = this.editCaptcha = this.trackUrl = null;
+				this.contactRequest = this.contactTitle = this.editCaptcha = this.trackUrl = null;
 				this.removeChallenge();
 				this.captcha.clear();
 				this.captcha.setNote( '' );
@@ -473,7 +478,9 @@
 			if ( !this.getType() || ( !this.textOptional() && this.textInput.getValue().trim().length < CONFIG.minTextLength ) ) {
 				return false;
 			}
-			if ( this.anonInput.isSelected() && ( ![ 'ready', 'fallback' ].includes( this.contact.status ) || ( email && !EMAIL_RE.test( email ) ) ) ) {
+			// הטופס שנטען חייב להיות הטופס של סוג הדיווח הנוכחי
+			if ( this.anonInput.isSelected() && ( ![ 'ready', 'fallback' ].includes( this.contact.status ) ||
+				this.contactTitle !== contactTitle( this.getType() ) || ( email && !EMAIL_RE.test( email ) ) ) ) {
 				return false;
 			}
 			return !this.captcha.mode || !!this.captcha.getAnswer();
@@ -525,7 +532,7 @@
 		ReportDialog.prototype.onAnonChange = function () {
 			this.captcha.clear();
 			this.captcha.setNote( '' );
-			this.editCaptcha = this.contactRequest = null;
+			this.editCaptcha = this.contactRequest = this.contactTitle = null;
 			this.removeChallenge();
 			this.contact = { status: 'idle' };
 			if ( this.anonInput.isSelected() ) {
@@ -534,14 +541,25 @@
 			this.updateState();
 		};
 
+		/** לסוג דיווח יכול להיות טופס יצירת קשר משלו: כשהסוג משתנה בזמן ש"אנונימי" מסומן, נטען הטופס של הסוג החדש */
+		ReportDialog.prototype.onTypeChange = function () {
+			if ( this.anonInput.isSelected() && this.contactTitle !== contactTitle( this.getType() ) ) {
+				this.onAnonChange();
+			} else {
+				this.updateState();
+			}
+		};
+
 		ReportDialog.prototype.loadContactForm = async function () {
 			const request = {};
+			const title = contactTitle( this.getType() );
 			this.contactRequest = request;
+			this.contactTitle = title;
 			this.contact = { status: 'loading' };
 			this.updateState();
 			let contact;
 			try {
-				contact = await fetchContactForm();
+				contact = await fetchContactForm( title );
 			} catch ( e ) {
 				mw.log.error( 'feedback: contact form', e );
 				contact = { status: 'unavailable', message: NETWORK_ERROR };
@@ -550,7 +568,7 @@
 				return;
 			}
 			if ( contact.status === 'challenge' ) {
-				contact = await this.passChallenge( request );
+				contact = await this.passChallenge( request, title );
 				if ( this.contactRequest !== request ) {
 					return;
 				}
@@ -573,12 +591,12 @@
 		 * אם האימות לא עובר בזמן, עוברים לגיבוי: טופס ממולא מראש בלשונית חדשה.
 		 * הלולאה נעצרת כשהבקשה הוחלפה (ביטול הסימון, סגירת החלון או פתיחה מחדש).
 		 */
-		ReportDialog.prototype.passChallenge = async function ( request ) {
+		ReportDialog.prototype.passChallenge = async function ( request, title ) {
 			const active = () => this.contactRequest === request;
 			this.contact = { status: 'challenge' };
 			this.removeChallenge();
 			this.$challenge = $( '<iframe>' ).addClass( 'hm-report-challenge' )
-				.attr( { src: mw.util.getUrl( contactTitle() ), title: 'אימות אבטחה' } )
+				.attr( { src: mw.util.getUrl( title ), title: 'אימות אבטחה' } )
 				.insertAfter( this.contactMessage.$element );
 			this.updateState();
 			const deadline = Date.now() + CONFIG.contact.challengeTimeout;
@@ -589,7 +607,7 @@
 					break;
 				}
 				try {
-					const result = await fetchContactForm();
+					const result = await fetchContactForm( title );
 					if ( result.status !== 'challenge' ) {
 						contact = result;
 						break;
@@ -701,7 +719,7 @@
 			const mail = buildEmail( report );
 			if ( contact.status === 'fallback' ) {
 				// נקרא עדיין בתוך הטיפול הסינכרוני בלחיצה (לפני await כלשהו), כך שהדפדפן לא אמור לחסום את הלשונית
-				const url = prefilledContactUrl( mail, report.email );
+				const url = prefilledContactUrl( this.contactTitle, mail, report.email );
 				const tab = window.open( url, '_blank' );
 				if ( tab ) {
 					tab.opener = null;
@@ -712,7 +730,7 @@
 						'טופס יצירת הקשר נפתח בלשונית חדשה, ממולא בפרטי הדיווח. כדי לשלוח את הדיווח, עברו ללשונית ולחצו שם על "שליחה".' :
 						'הדפדפן חסם את פתיחת הלשונית החדשה.' ),
 					$( '<p>' ).append( $msg( tab ? 'אם הלשונית לא נפתחה, ' : 'כדי לשלוח את הדיווח, ',
-						$link( contactTitle(), 'פתחו את הטופס הממולא', url ).attr( 'target', '_blank' ), ' ולחצו שם על "שליחה".' ) ),
+						$link( this.contactTitle, 'פתחו את הטופס הממולא', url ).attr( 'target', '_blank' ), ' ולחצו שם על "שליחה".' ) ),
 				] );
 				return;
 			}
