@@ -84,10 +84,15 @@
 
 	/* ---------- תוכן הדיווח ---------- */
 
+	// בשמירת הדף באתר, מדיה-ויקי ממירה ארבע טילדות לחתימה בכל מקום שמחוץ לבלוק //<nowiki> של הקובץ.
+	// לכן אסור שתגית סגירה של nowiki או ארבעה טילדות יופיעו בקוד עצמו: הם נבנים כאן מחלקים.
+	const SIGNATURE = '~'.repeat( 4 );
+	const nowiki = ( s ) => `<nowiki>${ s }<${ '/' }nowiki>`;
+
 	/** נטרול כותרות, תבניות, קטגוריות והטמעת קבצים בטקסט המדווח. קישורים נשארים פעילים. */
 	const sanitize = ( text ) => text.trim()
-		.replace( /^=/gm, '<nowiki>=</nowiki>' )
-		.replace( /\{\{/g, '<nowiki>{{</nowiki>' )
+		.replace( /^=/gm, nowiki( '=' ) )
+		.replace( /\{\{/g, nowiki( '{{' ) )
 		.replace( /\[\[\s*(קטגוריה|category|קובץ|file|תמונה|image)\s*:/gi, '[[:$1:' );
 
 	/** מבנה זהה לגאדג'ט הקודם: {{מצב|חדש}}, תבנית פתיחה, טקסט וחתימה */
@@ -103,7 +108,7 @@
 			lines.push( `'''סיבה:''' ${ report.reason }` );
 		}
 		const text = sanitize( report.text );
-		lines.push( text ? `${ text } ~~~~` : '~~~~' );
+		lines.push( text ? `${ text } ${ SIGNATURE }` : SIGNATURE );
 		return lines.join( '\n' );
 	};
 
