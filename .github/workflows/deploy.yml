@@ -1,0 +1,50 @@
+name: פרסום בהמכלול
+
+# אחרי מיזוג PR ל-main (או הפעלה ידנית): בדיקות, ואז שמירת קובצי src/ בדפי MediaWiki: באתר
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'src/**'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'הרצת ניסיון: רק התחברות והשוואה, בלי לשמור'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# פרסום אחד בכל פעם, בלי לבטל פרסום שכבר התחיל
+concurrency:
+  group: deploy-hamichlol
+  cancel-in-progress: false
+
+jobs:
+  test:
+    uses: ./.github/workflows/test.yml
+
+  deploy:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # הסודות נמצאים בסביבה הזו, והיא דורשת אישור לפני כל פרסום
+    environment:
+      name: hamichlol
+      url: https://www.hamichlol.org.il/MediaWiki:Gadget-feedback.js
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - name: תקציר העריכה
+        run: |
+          echo "DEPLOY_SUMMARY=עדכון מ-GitHub: $(git log -1 --format=%s | cut -c1-200) (${GITHUB_SHA::7}, ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/commit/${GITHUB_SHA})" >> "$GITHUB_ENV"
+      - name: פרסום
+        run: node scripts/deploy.mjs
+        env:
+          HAMICHLOL_BOT_USER: ${{ secrets.HAMICHLOL_BOT_USER }}
+          HAMICHLOL_BOT_PASSWORD: ${{ secrets.HAMICHLOL_BOT_PASSWORD }}
+          HAMICHLOL_USER_AGENT: ${{ secrets.HAMICHLOL_USER_AGENT }}
+          DRY_RUN: ${{ inputs.dry_run && '1' || '' }}
