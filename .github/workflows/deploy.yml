@@ -40,7 +40,7 @@ jobs:
           node-version: 22
       - name: תקציר העריכה
         run: |
-          echo "DEPLOY_SUMMARY=עדכון מ-GitHub: $(git log -1 --format=%s | cut -c1-200) (${GITHUB_SHA::7}, ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/commit/${GITHUB_SHA})" >> "$GITHUB_ENV"
+          echo "DEPLOY_SUBJECT=$(git log -1 --format=%s)" >> "$GITHUB_ENV"
       - name: פרסום
         run: node scripts/deploy.mjs
         env:
